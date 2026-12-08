@@ -36,4 +36,22 @@ check partial $((NOW+3600000)) "5h 3% · 7d ?"
 check 401     $((NOW+3600000)) "token basi - buka app Claude"
 check timeout $((NOW+3600000)) "-"
 check expired $((NOW-1000))    "token basi - buka app Claude"
+
+# install-mtmr.sh + mode tap pada preset ber-komentar (seperti bawaan MTMR)
+M="$T/home/Library/Application Support/MTMR"; mkdir -p "$M"
+printf '[\n  { "type": "escape", "title": "x{}" },\n  // komentar\n  { "type": "dnd" },\n]\n' > "$M/items.json"
+cp "$M/items.json" "$T/asli.json"
+HOME="$T/home" bash "$(dirname "$0")/install-mtmr.sh" >/dev/null
+HOME="$T/home" bash "$(dirname "$0")/install-mtmr.sh" 2>&1 | grep -q "sudah terpasang" || { echo "FAIL install dua kali"; fail=1; }
+cmp -s "$M/items.json.bak-claude" "$T/asli.json" || { echo "FAIL backup"; fail=1; }
+ino=$(ls -i "$M/items.json" | cut -d' ' -f1)
+mk $((NOW+3600000))
+MODE=ok CLAUDE_TB_SECONDS=1 HOME="$T/home" PATH="$T/bin:$PATH" bash "$(dirname "$0")/claude-usage.sh" tap &
+sleep 0.6
+grep -q '"title": "5h 4% · 7d 17%"' "$M/items.json" && grep -q '"title": "x{}"' "$M/items.json" \
+  && echo "ok   tap tampil" || { echo "FAIL tap tampil"; cat "$M/items.json"; fail=1; }
+wait
+grep -q '"title": "Claude"' "$M/items.json" && echo "ok   tap balik" || { echo "FAIL tap balik"; fail=1; }
+[ "$(ls -i "$M/items.json" | cut -d' ' -f1)" = "$ino" ] || { echo "FAIL inode berubah (MTMR tidak reload)"; fail=1; }
+cp "$M/items.json.bak-claude" "$M/items.json"; cmp -s "$M/items.json" "$T/asli.json" && echo "ok   restore" || { echo "FAIL restore"; fail=1; }
 exit $fail
