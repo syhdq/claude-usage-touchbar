@@ -26,6 +26,7 @@ case "$MODE" in
   *) printf '{"five_hour":{"utilization":4.0},"seven_day":{"utilization":16.6}}\n200';;
 esac
 EOF
+printf '#!/bin/sh\nfor a; do last=$a; done; echo "$last" > "$T/notif"\n' > "$T/bin/osascript"
 chmod +x "$T/bin/"*
 fail=0
 check() { # $1 = mode, $2 = expiresAt, $3 = output yang diharapkan
@@ -39,6 +40,8 @@ check 401     $((NOW+3600000)) "token basi - buka app Claude"
 check timeout $((NOW+3600000)) "-"
 check expired $((NOW-1000))    "token basi - buka app Claude"
 
+mk $((NOW+3600000)); MODE=ok T="$T" HOME="$T/home" PATH="$T/bin:$PATH" bash "$(dirname "$0")/claude-usage.sh" notify
+[ "$(cat "$T/notif" 2>/dev/null)" = "5h 4% · 7d 17%" ] && echo "ok   notify" || { echo "FAIL notify"; fail=1; }
 # install + tap pada preset ber-komentar (seperti bawaan MTMR), dengan Claude.app palsu
 M="$T/home/Library/Application Support/MTMR"; mkdir -p "$M" "$T/Claude.app/Contents/Resources"
 printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIconFile</key><string>icon</string></dict></plist>' > "$T/Claude.app/Contents/Info.plist"

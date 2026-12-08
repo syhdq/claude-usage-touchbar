@@ -2,6 +2,7 @@
 # Kuota Claude untuk Touch Bar. Persen = TERPAKAI (sama seperti di app).
 #   claude-usage.sh          -> cetak satu baris: "5h 4% · 7d 17%"
 #   claude-usage.sh tap      -> (dari tombol MTMR) tampilkan angka + warna di tombol, lalu balik ke logo
+#   claude-usage.sh notify   -> (dari Quick Action Touch Bar bawaan) tampilkan sebagai notifikasi macOS
 #   claude-usage.sh install  -> pasang/perbarui tombol di items.json MTMR (backup sekali ke items.json.bak-claude)
 # Sekali jalan = baca token dari app desktop + satu request. Tidak menyimpan token.
 # Kripto (safeStorage v10) dan alasannya: lihat phase0.py.
@@ -66,6 +67,10 @@ if MODE == "install":
 def done(s, bg=None):
     if MODE == "tap":
         set_button(button(s, bg)); time.sleep(SHOW); set_button(button())
+    elif MODE == "notify":
+        # teks lewat argv AppleScript, bukan disisipkan ke kode, supaya tanda kutip aman
+        run(["osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Claude"',
+             "-e", "end run", s])
     else:
         sys.stdout.buffer.write((s + "\n").encode())  # UTF-8 walau locale-nya C
     sys.exit(0)
