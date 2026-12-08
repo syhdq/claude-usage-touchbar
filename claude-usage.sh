@@ -1,31 +1,71 @@
 #!/bin/bash
-# Satu baris kuota Claude: "5h 4% · 7d 17%" (persen TERPAKAI, sama seperti di app).
-# Sekali jalan = baca token dari app desktop + satu request. Tidak menyimpan apa pun.
+# Kuota Claude untuk Touch Bar. Persen = TERPAKAI (sama seperti di app).
+#   claude-usage.sh          -> cetak satu baris: "5h 4% · 7d 17%"
+#   claude-usage.sh tap      -> (dari tombol MTMR) tampilkan angka + warna di tombol, lalu balik ke logo
+#   claude-usage.sh install  -> pasang/perbarui tombol di items.json MTMR (backup sekali ke items.json.bak-claude)
+# Sekali jalan = baca token dari app desktop + satu request. Tidak menyimpan token.
 # Kripto (safeStorage v10) dan alasannya: lihat phase0.py.
-#   claude-usage.sh      -> cetak satu baris
-#   claude-usage.sh tap  -> (dari tombol MTMR) tulis baris itu jadi judul tombol, lalu balikkan
 exec /usr/bin/python3 -I - "$@" <<'PY'
-import base64, hashlib, json, os, re, subprocess, sys, time
+import base64, hashlib, json, os, plistlib, re, shutil, subprocess, sys, time
 
+MODE = sys.argv[1] if len(sys.argv) > 1 else ""
 STALE = "token basi - buka app Claude"
-os.environ["PATH"] = os.environ.get("PATH", "") + ":/usr/bin:/bin"  # MTMR jalan dengan PATH minim
-
 PRESET = os.path.expanduser("~/Library/Application Support/MTMR/items.json")
-TITLE = "Claude"
+APP = os.environ.get("CLAUDE_APP", "/Applications/Claude.app")
 SHOW = float(os.environ.get("CLAUDE_TB_SECONDS", "8"))  # lama angka tampil di Touch Bar
-# judul milik objek tombol yang sama dengan "claude-usage.sh tap" (tanpa { } di antaranya)
-BTN = re.compile(r'("title"\s*:\s*")(?:[^"\\]|\\.)*(")(?=[^{}]*claude-usage\.sh tap)')
+os.environ["PATH"] = os.environ.get("PATH", "") + ":/usr/bin:/bin"  # MTMR jalan dengan PATH minim
+# objek tombol kita (boleh berisi satu level { } seperti "image") dikenali dari argumen "claude-usage.sh tap"
+BTN = re.compile(r'\{(?:[^{}]|\{[^{}]*\})*claude-usage\.sh tap(?:[^{}]|\{[^{}]*\})*\}')
 
-def set_title(t):
+def icon():
+    try:
+        name = plistlib.load(open(f"{APP}/Contents/Info.plist", "rb"))["CFBundleIconFile"]
+    except (OSError, KeyError, ValueError):
+        return None
+    p = f"{APP}/Contents/Resources/{name}" + ("" if name.endswith(".icns") else ".icns")
+    return p if os.path.exists(p) else None
+
+def button(title="", bg=None):
+    b = {"type": "staticButton", "title": title}
+    ic = icon()
+    if ic:
+        b["image"] = {"filePath": ic}  # MTMR mengecilkan ke 24x24
+    elif not title:
+        b["title"] = "Claude"  # ikon app tidak ketemu
+    if bg:
+        b["background"] = bg
+    b.update(action="shellScript", executablePath="/bin/bash",
+             shellArguments=["-c", "exec ~/bin/claude-usage.sh tap"])
+    return json.dumps(b, ensure_ascii=False)
+
+def set_button(obj):
     # tulis di tempat (bukan rename): MTMR memantau inode file ini dan reload tiap kali ditulis
     with open(PRESET, "r+", encoding="utf-8") as f:
-        new, n = BTN.subn(lambda m: m[1] + json.dumps(t, ensure_ascii=False)[1:-1] + m[2], f.read(), count=1)
+        new, n = BTN.subn(lambda m: obj, f.read(), count=1)
         if n:
             f.seek(0); f.write(new); f.truncate()
+    return n
 
-def done(s):
-    if sys.argv[1:] == ["tap"]:
-        set_title(s); time.sleep(SHOW); set_title(TITLE)
+if MODE == "install":
+    if not os.path.exists(PRESET):
+        sys.exit("STOP: items.json tidak ada - buka MTMR sekali dulu")
+    if not os.path.exists(PRESET + ".bak-claude"):
+        shutil.copy2(PRESET, PRESET + ".bak-claude")
+    if not icon():
+        print(f"catatan: ikon {APP} tidak ketemu, tombol pakai tulisan 'Claude'")
+    if set_button(button()):
+        sys.exit("tombol diperbarui")
+    txt = open(PRESET, encoding="utf-8").read()
+    end = txt.rindex("]")
+    head = txt[:end].rstrip()
+    sep = "" if head.endswith((",", "[")) else ","  # MTMR menerima trailing comma dan komentar
+    with open(PRESET, "r+", encoding="utf-8") as f:
+        f.write(head + sep + "\n  " + button() + "\n" + txt[end:]); f.truncate()
+    sys.exit("terpasang. backup: " + PRESET + ".bak-claude")
+
+def done(s, bg=None):
+    if MODE == "tap":
+        set_button(button(s, bg)); time.sleep(SHOW); set_button(button())
     else:
         sys.stdout.buffer.write((s + "\n").encode())  # UTF-8 walau locale-nya C
     sys.exit(0)
@@ -76,8 +116,9 @@ if code != "200":
     done(f"err: http {code}")
 
 u = json.loads(body)
-def pct(k):
-    v = (u.get(k) or {}).get("utilization")
-    return "?" if v is None else f"{v:.0f}%"  # data hilang -> "?", jangan pernah 0%
-done(f"5h {pct('five_hour')} · 7d {pct('seven_day')}")
+use = {k: (u.get(k) or {}).get("utilization") for k in ("five_hour", "seven_day")}
+pct = {k: "?" if v is None else f"{v:.0f}%" for k, v in use.items()}  # data hilang -> "?", jangan pernah 0%
+worst = max((v for v in use.values() if v is not None), default=None)
+bg = None if worst is None else "#2E7D32" if worst < 50 else "#B26A00" if worst < 80 else "#C62828"
+done(f"5h {pct['five_hour']} · 7d {pct['seven_day']}", bg)
 PY

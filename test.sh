@@ -21,6 +21,8 @@ case "$MODE" in
   timeout) exit 28;;
   401) printf '{}\n401';;
   partial) printf '{"five_hour":{"utilization":3.2}}\n200';;
+  mid) printf '{"five_hour":{"utilization":4.0},"seven_day":{"utilization":50.0}}\n200';;
+  high) printf '{"five_hour":{"utilization":80.0},"seven_day":{"utilization":16.6}}\n200';;
   *) printf '{"five_hour":{"utilization":4.0},"seven_day":{"utilization":16.6}}\n200';;
 esac
 EOF
@@ -37,21 +39,40 @@ check 401     $((NOW+3600000)) "token basi - buka app Claude"
 check timeout $((NOW+3600000)) "-"
 check expired $((NOW-1000))    "token basi - buka app Claude"
 
-# install-mtmr.sh + mode tap pada preset ber-komentar (seperti bawaan MTMR)
-M="$T/home/Library/Application Support/MTMR"; mkdir -p "$M"
-printf '[\n  { "type": "escape", "title": "x{}" },\n  // komentar\n  { "type": "dnd" },\n]\n' > "$M/items.json"
+# install + tap pada preset ber-komentar (seperti bawaan MTMR), dengan Claude.app palsu
+M="$T/home/Library/Application Support/MTMR"; mkdir -p "$M" "$T/Claude.app/Contents/Resources"
+printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIconFile</key><string>icon</string></dict></plist>' > "$T/Claude.app/Contents/Info.plist"
+touch "$T/Claude.app/Contents/Resources/icon.icns"
+export CLAUDE_APP="$T/Claude.app" CLAUDE_TB_SECONDS=1
+U="$(dirname "$0")/claude-usage.sh"
+# tombol versi lama (datar, judul "Claude") harus ikut diperbarui
+printf '[\n  { "type": "escape", "title": "x{}", "image": { "base64": "AA" } },\n  // komentar\n  { "type": "dnd" },\n]\n' > "$M/items.json"
 cp "$M/items.json" "$T/asli.json"
-HOME="$T/home" bash "$(dirname "$0")/install-mtmr.sh" >/dev/null
-HOME="$T/home" bash "$(dirname "$0")/install-mtmr.sh" 2>&1 | grep -q "sudah terpasang" || { echo "FAIL install dua kali"; fail=1; }
+HOME="$T/home" bash "$U" install 2>&1 | grep -q terpasang || { echo "FAIL install"; fail=1; }
+HOME="$T/home" bash "$U" install 2>&1 | grep -q diperbarui || { echo "FAIL install ulang"; fail=1; }
+[ "$(grep -c 'claude-usage.sh tap' "$M/items.json")" = 1 ] || { echo "FAIL tombol dobel"; fail=1; }
 cmp -s "$M/items.json.bak-claude" "$T/asli.json" || { echo "FAIL backup"; fail=1; }
+grep -q '"title": "", "image": {"filePath": "'"$T"'/Claude.app/Contents/Resources/icon.icns"}' "$M/items.json" \
+  && echo "ok   logo" || { echo "FAIL logo"; cat "$M/items.json"; fail=1; }
 ino=$(ls -i "$M/items.json" | cut -d' ' -f1)
-mk $((NOW+3600000))
-MODE=ok CLAUDE_TB_SECONDS=1 HOME="$T/home" PATH="$T/bin:$PATH" bash "$(dirname "$0")/claude-usage.sh" tap &
-sleep 0.6
-grep -q '"title": "5h 4% · 7d 17%"' "$M/items.json" && grep -q '"title": "x{}"' "$M/items.json" \
-  && echo "ok   tap tampil" || { echo "FAIL tap tampil"; cat "$M/items.json"; fail=1; }
-wait
-grep -q '"title": "Claude"' "$M/items.json" && echo "ok   tap balik" || { echo "FAIL tap balik"; fail=1; }
+tap() { # $1 = mode API, $2 = warna yang diharapkan, $3 = judul yang diharapkan
+  mk $((NOW+3600000))
+  MODE=$1 HOME="$T/home" PATH="$T/bin:$PATH" bash "$U" tap &
+  sleep 0.6
+  grep -q "\"title\": \"$3\", \"image\".*\"background\": \"$2\"" "$M/items.json" && grep -q '"title": "x{}"' "$M/items.json" \
+    && echo "ok   tap $1 $2" || { echo "FAIL tap $1"; cat "$M/items.json"; fail=1; }
+  wait
+  grep -q '"title": "", "image"' "$M/items.json" && ! grep -q background "$M/items.json" \
+    && echo "ok   tap $1 balik" || { echo "FAIL tap $1 balik"; fail=1; }
+}
+tap ok   "#2E7D32" "5h 4% · 7d 17%"
+tap mid  "#B26A00" "5h 4% · 7d 50%"
+tap high "#C62828" "5h 80% · 7d 17%"
 [ "$(ls -i "$M/items.json" | cut -d' ' -f1)" = "$ino" ] || { echo "FAIL inode berubah (MTMR tidak reload)"; fail=1; }
+# upgrade dari tombol versi lama
+cp "$T/asli.json" "$M/items.json"
+printf '[ { "type": "staticButton", "title": "Claude",\n "action": "shellScript", "executablePath": "/bin/bash",\n "shellArguments": ["-c", "exec ~/bin/claude-usage.sh tap"] } ]\n' > "$M/items.json"
+HOME="$T/home" bash "$U" install 2>&1 | grep -q diperbarui && grep -q '"image"' "$M/items.json" \
+  && echo "ok   upgrade tombol lama" || { echo "FAIL upgrade"; fail=1; }
 cp "$M/items.json.bak-claude" "$M/items.json"; cmp -s "$M/items.json" "$T/asli.json" && echo "ok   restore" || { echo "FAIL restore"; fail=1; }
 exit $fail
